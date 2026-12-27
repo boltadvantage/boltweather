@@ -58,4 +58,4 @@ Weather data by Open-Meteo.com (CC BY 4.0). Alerts and radar data from NOAA / Na
 Service, radar tiles served by the Iowa Environmental Mesonet. Map data © OpenStreetMap
 contributors.
 
-GPL-3.0, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
