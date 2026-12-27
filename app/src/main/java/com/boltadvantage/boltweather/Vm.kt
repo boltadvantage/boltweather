@@ -13,6 +13,7 @@ import com.boltadvantage.boltweather.data.Gps
 import com.boltadvantage.boltweather.data.Place
 import com.boltadvantage.boltweather.data.Store
 import com.boltadvantage.boltweather.data.WxAlert
+import com.boltadvantage.boltweather.widget.WeatherWidget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -120,6 +121,7 @@ class MainVm(app: Application) : AndroidViewModel(app) {
                     val f = async { Api.forecast(p, metric) }
                     val a = async { runCatching { Api.alerts(p.lat, p.lon) } }
                     forecast = f.await()
+                    WeatherWidget.render(ctx)
                     a.await().onSuccess {
                         alerts = it
                         AlertWorker.notifyNew(ctx, store, p, it)

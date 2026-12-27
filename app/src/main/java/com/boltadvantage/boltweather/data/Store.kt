@@ -41,6 +41,9 @@ class Store(ctx: Context) {
         get() = p.getString("notified", "")!!.split('\n').filter { it.isNotEmpty() }
         set(v) = p.edit().putString("notified", v.takeLast(300).joinToString("\n")).apply()
 
+    /** The place the app is showing, which is also the one the widget shows. */
+    fun currentPlace(): Place? = if (selectedId == Place.GPS_ID) gpsPlace else places.firstOrNull { it.id == selectedId }
+
     /** Every place alerts are checked for: the saved ones plus the last GPS position. */
     fun watchedPlaces(): List<Place> = listOfNotNull(gpsPlace) + places
 }

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">BoltWeather</string>
+    <string name="widget_description">Current conditions, feels like, and the high and low for today</string>
 </resources>

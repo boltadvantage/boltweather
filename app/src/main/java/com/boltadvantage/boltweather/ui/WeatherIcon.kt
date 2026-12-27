@@ -1,6 +1,12 @@
 package com.boltadvantage.boltweather.ui
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -68,7 +74,20 @@ fun describe(code: Int): String = when (code) {
 
 @Composable
 fun WeatherIcon(code: Int, isDay: Boolean, size: Dp, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(size)) {
+    Canvas(modifier.size(size)) { drawWeather(code, isDay) }
+}
+
+/** The same icon as a bitmap, for places Compose can't draw (the home screen widget). */
+fun weatherBitmap(code: Int, isDay: Boolean, px: Int): Bitmap {
+    val image = ImageBitmap(px, px)
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(image), Size(px.toFloat(), px.toFloat())) {
+        drawWeather(code, isDay)
+    }
+    return image.asAndroidBitmap()
+}
+
+private fun DrawScope.drawWeather(code: Int, isDay: Boolean) {
+    run {
         val s = this.size.minDimension
         when (sky(code)) {
             Sky.CLEAR -> if (isDay) sun(s * 0.5f, s * 0.5f, s * 0.23f) else moon(s * 0.5f, s * 0.5f, s * 0.3f)

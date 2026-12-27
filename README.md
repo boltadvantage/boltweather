@@ -16,6 +16,10 @@ No ads, no account, no tracking, no Google libraries.
   Notifications are opt-in and only sent for the alert types you tick in Settings; Tornado
   Warning is the only one ticked to start with.
 
+- **Widget** — a 2 × 2 home screen widget with the current conditions, temperature, feels like,
+  and the high and low for today, for the location selected in the app. Tap it to open the app.
+  It refreshes about every 30 minutes.
+
 ## Things to know
 
 - Alerts are checked about every 15 minutes, the shortest interval Android allows a background
