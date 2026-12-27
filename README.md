@@ -33,7 +33,7 @@ Nothing that identifies you. Requests carry only what is needed to answer them:
 | --- | --- |
 | [Open-Meteo](https://open-meteo.com) | coordinates rounded to about 100 m (forecast); search text (place search) |
 | [US National Weather Service](https://www.weather.gov) | the same rounded coordinates (alerts, town name) |
-| [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu) | which radar map tiles you look at |
+| [NOAA](https://www.noaa.gov) radar service | which area of the radar map you look at |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) | which map tiles you look at |
 
 Each service also sees your IP address, as with any internet request.
@@ -54,8 +54,8 @@ Needs JDK 17 and the Android SDK (`local.properties` with `sdk.dir`).
 
 ## Credits and license
 
-Weather data by Open-Meteo.com (CC BY 4.0). Alerts and radar data from NOAA / National Weather
-Service, radar tiles served by the Iowa Environmental Mesonet. Map data © OpenStreetMap
-contributors.
+Weather data by Open-Meteo.com (CC BY 4.0); in the US the forecast is NOAA's National Blend of
+Models, the same guidance the official NWS forecast is built on. Alerts from the National Weather
+Service, radar from NOAA's quality-controlled MRMS mosaic. Map data © OpenStreetMap contributors.
 
 MIT, see [LICENSE](LICENSE).

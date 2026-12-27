@@ -28,7 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,6 +38,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -70,10 +71,12 @@ import kotlin.math.roundToInt
 import kotlin.math.sinh
 import kotlin.math.tan
 
-// NEXRAD composite frames from the Iowa Environmental Mesonet: now, and every 5 minutes back to 50 minutes ago
-private val FRAMES = (10 downTo 1).map { "nexrad-n0q-900913-m%02dm".format(it * 5) } + "nexrad-n0q-900913"
 private const val MIN_ZOOM = 3f
 private const val MAX_ZOOM = 10.99f
+private const val EARTH = 20037508.342789244 // half the width of the Web Mercator world, in metres
+
+/** Greys out the street map so the radar colours stand out. */
+private val Muted = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.12f) })
 
 private fun mercX(lon: Double) = (lon + 180.0) / 360.0
 private fun mercY(lat: Double): Double {
@@ -111,28 +114,37 @@ private class Tiles(private val scope: CoroutineScope, private val max: Int) {
 fun RadarScreen(place: Place) {
     val scope = rememberCoroutineScope()
     val base = remember { Tiles(scope, 90) }
-    val radar = remember { Tiles(scope, 300) }
-    val tilePx = 256f * LocalDensity.current.density * 0.7f
+    val radar = remember { Tiles(scope, 90) }
+    // Map tiles are drawn larger than life: fewer, bigger labels and less clutter
+    val tilePx = 256f * LocalDensity.current.density * 1.05f
 
     var cx by remember(place.id) { mutableStateOf(mercX(place.lon)) }
     var cy by remember(place.id) { mutableStateOf(mercY(place.lat)) }
     var zoom by remember(place.id) { mutableFloatStateOf(7.4f) }
-    var frame by remember { mutableIntStateOf(FRAMES.lastIndex) }
+    // Times of the radar images on offer, oldest first; "" stands for "whatever is newest"
+    var frames by remember { mutableStateOf(listOf("")) }
+    var frame by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(false) }
-    // Radar images change every 5 minutes; this makes the tiles reload when they do
-    var bucket by remember { mutableLongStateOf(System.currentTimeMillis() / 300_000) }
 
     LaunchedEffect(Unit) {
-        while (true) { delay(30_000); bucket = System.currentTimeMillis() / 300_000 }
+        while (true) {
+            val times = runCatching { Api.radarTimes() }.getOrDefault(emptyList())
+            if (times.isNotEmpty() && times != frames && !playing) {
+                val atEnd = frame >= frames.lastIndex
+                frames = times
+                frame = if (atEnd) times.lastIndex else frame.coerceAtMost(times.lastIndex)
+            }
+            delay(120_000)
+        }
     }
     LaunchedEffect(playing) {
         while (playing) {
-            delay(if (frame == FRAMES.lastIndex) 1500 else 450)
-            frame = (frame + 1) % FRAMES.size
+            delay(if (frame >= frames.lastIndex) 1500 else 450)
+            frame = (frame + 1) % frames.size
         }
     }
 
-    Box(Modifier.fillMaxSize().clipToBounds().background(Color(0xFFAAD3DF))) {
+    Box(Modifier.fillMaxSize().clipToBounds().background(Color(0xFFD9DBDD))) {
         Canvas(
             Modifier.fillMaxSize()
                 .pointerInput(Unit) {
@@ -164,14 +176,32 @@ fun RadarScreen(place: Place) {
                 val wx = ((tx % n) + n) % n
                 val at = IntOffset((tx * ts - left).roundToInt(), (ty * ts - top).roundToInt())
                 base.get("$z/$wx/$ty", "https://tile.openstreetmap.org/$z/$wx/$ty.png")
-                    ?.let { drawImage(it, dstOffset = at, dstSize = dst, filterQuality = FilterQuality.Medium) }
-                fun radarTile(i: Int) = radar.get(
-                    "${FRAMES[i]}/$bucket/$z/$wx/$ty",
-                    "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/${FRAMES[i]}/$z/$wx/$ty.png?t=$bucket",
-                )
-                // While the loop plays, fetch every frame of the visible area so the next pass is smooth
-                if (playing) FRAMES.indices.forEach { if (it != frame) radarTile(it) }
-                radarTile(frame)?.let { drawImage(it, dstOffset = at, dstSize = dst, alpha = 0.72f, filterQuality = FilterQuality.Low) }
+                    ?.let { drawImage(it, dstOffset = at, dstSize = dst, colorFilter = Muted, filterQuality = FilterQuality.Medium) }
+            }
+            // Radar is asked for in squares one zoom level coarser: a quarter as many requests
+            val rz = (z - 1).coerceAtLeast(0)
+            val rn = 1 shl rz
+            val rs = world / rn
+            val rdst = IntSize(rs.roundToInt() + 1, rs.roundToInt() + 1)
+            val span = 2 * EARTH / rn
+            val cur = frame.coerceIn(0, frames.lastIndex)
+            for (ty in floor(top / rs).toInt().coerceAtLeast(0)..floor((top + size.height) / rs).toInt().coerceAtMost(rn - 1)) {
+                for (tx in floor(left / rs).toInt()..floor((left + size.width) / rs).toInt()) {
+                    val wx = ((tx % rn) + rn) % rn
+                    val bbox = "${-EARTH + wx * span},${EARTH - (ty + 1) * span},${-EARTH + (wx + 1) * span},${EARTH - ty * span}"
+                    fun radarTile(i: Int) = radar.get(
+                        "${frames[i]}/$rz/$wx/$ty",
+                        "${Api.RADAR_WMS}?service=WMS&version=1.1.1&request=GetMap&layers=conus_bref_qcd&styles=&format=image/png" +
+                            "&transparent=true&srs=EPSG:3857&width=512&height=512&bbox=$bbox" +
+                            if (frames[i].isEmpty()) "" else "&time=${frames[i]}",
+                    )
+                    // While the loop plays, fetch every frame of the visible area so the next pass is smooth
+                    if (playing) frames.indices.forEach { if (it != cur) radarTile(it) }
+                    radarTile(cur)?.let {
+                        drawImage(it, dstOffset = IntOffset((tx * rs - left).roundToInt(), (ty * rs - top).roundToInt()), dstSize = rdst,
+                            alpha = 0.8f, filterQuality = FilterQuality.Low)
+                    }
+                }
             }
             // Marker for the chosen place
             val px = ((mercX(place.lon) - cx) * world).toFloat() + size.width / 2
@@ -182,7 +212,7 @@ fun RadarScreen(place: Place) {
         }
 
         Text(
-            "© OpenStreetMap contributors · Radar: NWS via IEM",
+            "© OpenStreetMap contributors · Radar: NOAA MRMS",
             color = Color(0xFF263238), fontSize = 9.sp,
             modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(4.dp))
                 .background(Color.White.copy(alpha = 0.75f)).padding(horizontal = 5.dp, vertical = 1.dp),
@@ -198,16 +228,17 @@ fun RadarScreen(place: Place) {
                 .background(Navy.copy(alpha = 0.94f)).padding(start = 4.dp, end = 14.dp, top = 2.dp, bottom = 8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { playing = !playing }) {
+                IconButton(onClick = { playing = !playing }, enabled = frames.size > 1) {
                     Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", tint = Color.White)
                 }
                 Slider(
                     value = frame.toFloat(), onValueChange = { playing = false; frame = it.roundToInt() },
-                    valueRange = 0f..FRAMES.lastIndex.toFloat(), steps = FRAMES.size - 2,
+                    valueRange = 0f..frames.lastIndex.coerceAtLeast(1).toFloat(), steps = (frames.size - 2).coerceAtLeast(0),
+                    enabled = frames.size > 1,
                     colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
                     modifier = Modifier.weight(1f),
                 )
-                Text(frameLabel(frame, bucket), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                Text(frameLabel(frames[frame.coerceIn(0, frames.lastIndex)]), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.width(74.dp).padding(start = 10.dp))
             }
             Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -223,8 +254,5 @@ fun RadarScreen(place: Place) {
 
 private val CLOCK = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 
-/** Clock time of a frame, to the 5-minute step the radar composites are made on. */
-private fun frameLabel(frame: Int, bucket: Long): String {
-    val minutesAgo = (FRAMES.lastIndex - frame) * 5L
-    return Instant.ofEpochSecond(bucket * 300 - minutesAgo * 60).atZone(ZoneId.systemDefault()).format(CLOCK)
-}
+private fun frameLabel(time: String): String =
+    runCatching { Instant.parse(time).atZone(ZoneId.systemDefault()).format(CLOCK) }.getOrDefault("Latest")

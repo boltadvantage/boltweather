@@ -116,7 +116,7 @@ fun NowScreen(f: Forecast, alerts: List<WxAlert>, onAlerts: () -> Unit, onHourly
                         Column(Modifier.width(58.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(if (i == 0) "Now" else hourLabel(h.time, zone), color = Dim, fontSize = 12.sp)
                             WeatherIcon(h.code, h.isDay, 30.dp, Modifier.padding(vertical = 6.dp))
-                            Text(deg(h.temp), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text(deg(if (i == 0) c.temp else h.temp), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                             Pop(h.pop, Modifier.padding(top = 4.dp))
                         }
                     }

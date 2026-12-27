@@ -21,11 +21,11 @@ import java.util.concurrent.TimeUnit
 /**
  * All network access. Three free, key-less services:
  *  - Open-Meteo: forecast and place search
- *  - US National Weather Service: alerts and place names
- *  - Iowa Environmental Mesonet + OpenStreetMap: radar and map tiles (see Radar.kt)
+ *  - US National Weather Service / NOAA: alerts, place names and radar
+ *  - OpenStreetMap: map tiles (see Radar.kt)
  */
 object Api {
-    private const val UA = "BoltWeather/0.1 (Android)"
+    private const val UA = "BoltWeather (Android)"
     private lateinit var http: OkHttpClient
     private lateinit var cacheDir: File
 
@@ -66,7 +66,10 @@ object Api {
             .addQueryParameter("wind_speed_unit", if (metric) "kmh" else "mph")
             .addQueryParameter("precipitation_unit", if (metric) "mm" else "inch")
             .addQueryParameter("timezone", "auto").addQueryParameter("timeformat", "unixtime")
-            .addQueryParameter("forecast_days", "10").addQueryParameter("forecast_hours", "48")
+            .addQueryParameter("forecast_days", "10")
+            // In the US prefer NOAA's National Blend of Models, which the official NWS forecast is built on;
+            // the general model fills in whatever the blend lacks, and everything outside its area
+            .addQueryParameter("models", "best_match,$NBM")
             .build().toString()
         val o = JSONObject(get(url)).put("_fetched", System.currentTimeMillis()).put("_metric", metric)
         val f = parseForecast(o)
@@ -77,6 +80,30 @@ object Api {
     /** The last forecast downloaded for this place, so the screen is never empty while loading. */
     suspend fun cachedForecast(p: Place, metric: Boolean): Forecast? = withContext(Dispatchers.IO) {
         runCatching { parseForecast(JSONObject(forecastFile(p, metric).readText())) }.getOrNull()
+    }
+
+    private const val NBM = "ncep_nbm_conus"
+
+    /** One forecast variable: the US blend where it has a value, otherwise the general model. */
+    private fun JSONObject.pick(name: String): JSONArray {
+        val general = optJSONArray("${name}_best_match") ?: optJSONArray(name) ?: JSONArray()
+        val blend = optJSONArray("${name}_$NBM") ?: return general
+        val out = JSONArray()
+        for (i in 0 until blend.length()) out.put(if (blend.isNull(i)) general.opt(i) else blend.opt(i))
+        return out
+    }
+
+    /**
+     * The sky for a day as a whole, from its daylight hours. (The service's own daily code is the worst
+     * single hour, so a sunny day with a cloudy hour at night would show as cloudy.)
+     */
+    private fun dayCode(hours: List<Hour>, fallback: Int): Int {
+        val day = hours.filter { it.isDay }
+        if (day.isEmpty()) return fallback
+        val wet = day.map { it.code }.filter { it >= 51 }
+        if (wet.any { it >= 95 }) return wet.max()
+        if (wet.size >= 2) return wet.groupingBy { it }.eachCount().maxBy { it.value }.key
+        return day.map { it.code }.filter { it < 51 }.sorted().let { if (it.isEmpty()) fallback else it[it.size / 2] }
     }
 
     private fun JSONArray.d(i: Int) = optDouble(i, 0.0).let { if (it.isNaN()) 0.0 else it }
@@ -97,26 +124,31 @@ object Api {
         )
         val h = o.getJSONObject("hourly")
         val ht = h.getJSONArray("time")
-        val hours = List(ht.length()) { i ->
+        val hTemp = h.pick("temperature_2m"); val hFeels = h.pick("apparent_temperature")
+        val hPop = h.pick("precipitation_probability"); val hPrecip = h.pick("precipitation")
+        val hCode = h.pick("weather_code"); val hWind = h.pick("wind_speed_10m"); val hDir = h.pick("wind_direction_10m")
+        val hHum = h.pick("relative_humidity_2m"); val hDay = h.pick("is_day")
+        val allHours = List(ht.length()) { i ->
             Hour(
-                time = ht.getLong(i), temp = h.getJSONArray("temperature_2m").d(i), feels = h.getJSONArray("apparent_temperature").d(i),
-                pop = h.getJSONArray("precipitation_probability").n(i), precip = h.getJSONArray("precipitation").d(i),
-                code = h.getJSONArray("weather_code").n(i), wind = h.getJSONArray("wind_speed_10m").d(i),
-                windDir = h.getJSONArray("wind_direction_10m").n(i), humidity = h.getJSONArray("relative_humidity_2m").n(i),
-                isDay = h.getJSONArray("is_day").n(i) == 1,
+                time = ht.getLong(i), temp = hTemp.d(i), feels = hFeels.d(i), pop = hPop.n(i), precip = hPrecip.d(i),
+                code = hCode.n(i), wind = hWind.d(i), windDir = hDir.n(i), humidity = hHum.n(i), isDay = hDay.n(i) == 1,
             )
         }
+        val now = System.currentTimeMillis() / 1000
+        val hours = allHours.filter { it.time > now - 3600 }.take(48)
         val d = o.getJSONObject("daily")
         val dt = d.getJSONArray("time")
+        val dCode = d.pick("weather_code"); val dHi = d.pick("temperature_2m_max"); val dLo = d.pick("temperature_2m_min")
+        val dPop = d.pick("precipitation_probability_max"); val dPrecip = d.pick("precipitation_sum"); val dSnow = d.pick("snowfall_sum")
+        val dRise = d.pick("sunrise"); val dSet = d.pick("sunset"); val dWind = d.pick("wind_speed_10m_max")
+        val dGust = d.pick("wind_gusts_10m_max"); val dUv = d.pick("uv_index_max"); val dDir = d.pick("wind_direction_10m_dominant")
         val days = List(dt.length()) { i ->
+            val start = dt.getLong(i)
             Day(
-                time = dt.getLong(i), code = d.getJSONArray("weather_code").n(i),
-                hi = d.getJSONArray("temperature_2m_max").d(i), lo = d.getJSONArray("temperature_2m_min").d(i),
-                pop = d.getJSONArray("precipitation_probability_max").n(i), precip = d.getJSONArray("precipitation_sum").d(i),
-                snow = d.getJSONArray("snowfall_sum").d(i), sunrise = d.getJSONArray("sunrise").optLong(i),
-                sunset = d.getJSONArray("sunset").optLong(i), windMax = d.getJSONArray("wind_speed_10m_max").d(i),
-                gustMax = d.getJSONArray("wind_gusts_10m_max").d(i), uv = d.getJSONArray("uv_index_max").d(i),
-                windDir = d.getJSONArray("wind_direction_10m_dominant").n(i),
+                time = start, code = dayCode(allHours.filter { it.time >= start && it.time < start + 86400 }, dCode.n(i)),
+                hi = dHi.d(i), lo = dLo.d(i), pop = dPop.n(i), precip = dPrecip.d(i), snow = dSnow.d(i),
+                sunrise = dRise.optLong(i), sunset = dSet.optLong(i), windMax = dWind.d(i), gustMax = dGust.d(i),
+                uv = dUv.d(i), windDir = dDir.n(i),
             )
         }
         return Forecast(o.optLong("_fetched"), o.optString("timezone", "UTC"), metric, current, hours, days)
@@ -173,6 +205,28 @@ object Api {
         a.event.endsWith("Warning") -> 0
         a.event.endsWith("Watch") -> 1
         else -> 2
+    }
+
+    // ---- Radar ----
+
+    const val RADAR_WMS = "https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows"
+
+    /**
+     * Times of the radar images NOAA currently offers (its quality-controlled MRMS mosaic, a new one about
+     * every 2 minutes), thinned to roughly one every 5 minutes over the last hour, oldest first.
+     */
+    suspend fun radarTimes(): List<String> = withContext(Dispatchers.IO) {
+        val xml = get("$RADAR_WMS?service=WMS&version=1.1.1&request=GetCapabilities")
+        val all = Regex("<Extent name=\"time\"[^>]*>([^<]*)</Extent>").find(xml)?.groupValues?.get(1)
+            ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+        val picked = ArrayList<String>()
+        var last = Long.MAX_VALUE
+        for (t in all.asReversed()) {
+            val sec = runCatching { java.time.Instant.parse(t).epochSecond }.getOrNull() ?: continue
+            if (picked.isEmpty() || last - sec >= 280) { picked += t; last = sec }
+            if (picked.size == 12) break
+        }
+        picked.reversed()
     }
 
     // ---- Map tiles ----

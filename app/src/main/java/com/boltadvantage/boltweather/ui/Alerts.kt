@@ -186,8 +186,8 @@ fun SettingsScreen(vm: MainVm, onBack: () -> Unit) {
                 Text(
                     "BoltWeather has no ads, no account and no tracking. Your locations stay on this phone; " +
                         "positions are rounded to about 100 m before a forecast is requested.\n\n" +
-                        "Forecast: Open-Meteo.com\nAlerts: US National Weather Service\n" +
-                        "Radar: NWS NEXRAD via Iowa Environmental Mesonet\nMap: © OpenStreetMap contributors",
+                        "Forecast: Open-Meteo.com (in the US, NOAA's National Blend of Models)\n" +
+                        "Alerts: US National Weather Service\nRadar: NOAA MRMS\nMap: © OpenStreetMap contributors",
                     color = Dim, fontSize = 13.sp,
                 )
             }
